@@ -260,6 +260,14 @@
             border: 1px dashed #698ea2;
             background: #ccd5d2;
         }
+        #reader {
+            border-radius: 12px;
+            overflow: hidden;
+        }
+        #reader video {
+            border-radius: 12px;
+            width: 100% !important;
+        }
         
         /* Minimalist Tool View Styling */
         .tool-view-footer {
@@ -628,24 +636,40 @@
                 </div>
             </section>
 
-            <!-- Tool 3: QR Scanner Section -->
+            <!-- Tool 3: QR Scanner Section (FIXED WITH CAMERA + GALLERY SCAN + HTTPS CHECK) -->
             <section id="qr-scanner" class="app-page" style="display: none;">
                 <div class="card">
-                    <h3>📷 Live Camera QR Scanner</h3>
-                    <p class="text-muted small">Grant camera permission access to map and scan code matrices instantly on your phone.</p>
-                    <button onclick="startQRScanner()" class="btn btn-primary w-100 mb-3 py-2 fw-bold">Open Active Scanner Camera</button>
-                    <div id="reader" class="w-100"></div>
+                    <h3>📷 Live Camera & Image QR Scanner</h3>
+                    <p class="text-muted small">Scan QR codes live using your mobile camera or upload a QR code screenshot/photo from your gallery.</p>
+                    
+                    <div id="httpsWarningBox" class="alert alert-warning small py-2 mb-3" style="display: none; border-radius: 10px;">
+                        ⚠️ <strong>Local File Mode Detected:</strong> Android Chrome blocks live camera on local files (<code>content://</code>). Live camera will work automatically once hosted on <strong>HTTPS</strong> (Netlify). Meanwhile, use <strong>Scan QR from Image</strong> below!
+                    </div>
+
+                    <div class="d-grid gap-2 mb-3">
+                        <button id="startScanBtn" onclick="startQRScanner()" class="btn btn-primary py-2 fw-bold">📷 Open Active Scanner Camera</button>
+                        <button id="stopScanBtn" onclick="stopQRScanner()" class="btn btn-danger py-2 fw-bold" style="display: none;">⏹️ Stop Camera</button>
+                    </div>
+
+                    <div id="reader" class="w-100 mb-3"></div>
+                    <div id="qr-file-reader" style="display: none;"></div>
+
+                    <div class="p-2 rounded mb-2" style="background: #fde5d6; border: 1px dashed #698ea2;">
+                        <label class="form-label small fw-bold mb-1">🖼️ Or Scan QR from Gallery Image / Screenshot:</label>
+                        <input type="file" id="qrImageFile" class="form-control form-control-sm" accept="image/*" onchange="scanQRFromFile(event)">
+                    </div>
+
                     <div id="qrResultBox" class="result-box"></div>
 
                     <div class="tool-view-footer">
                         <h6 class="fw-bold">What is this tool?</h6>
-                        <p class="text-muted small">Access your active mobile lens instantly to scan and decode QR matrices on the fly. Simply point your camera to fetch website URLs or text assets securely without recording any private trace data.</p>
+                        <p class="text-muted small">Access your active mobile lens or upload an image instantly to scan and decode QR matrices on the fly. Fetch website URLs or text assets securely without recording any private trace data.</p>
                         
                         <h6 class="fw-bold mt-3">How to use?</h6>
                         <ol class="text-muted small">
-                            <li>Open camera permission</li>
+                            <li>Open camera permission (or upload QR image)</li>
                             <li>Point scanner at QR code</li>
-                            <li>View result data</li>
+                            <li>View & copy result data</li>
                         </ol>
 
                         <h6 class="fw-bold mt-3">Benefits</h6>
@@ -969,6 +993,11 @@
         const hash = window.location.hash || '#home';
         const toolContainer = document.getElementById('toolViewContainer');
         
+        // Stop QR scanner if navigating away
+        if (hash !== '#qr-scanner' && typeof stopQRScanner === 'function') {
+            stopQRScanner();
+        }
+
         document.querySelectorAll('.app-page').forEach(page => page.style.display = 'none');
         
         if (hash === '#home' || hash === '') {
@@ -981,6 +1010,12 @@
             if (activePage) {
                 activePage.style.display = 'block';
                 window.scrollTo(0, 0);
+
+                // Show local file warning if opened via content:// or file://
+                if (hash === '#qr-scanner' && !window.isSecureContext) {
+                    const warnBox = document.getElementById('httpsWarningBox');
+                    if (warnBox) warnBox.style.display = 'block';
+                }
             } else {
                 document.getElementById('homeView').style.display = 'block';
                 toolContainer.style.display = 'none';
@@ -1063,23 +1098,109 @@
         }
     }
 
-    // 3. Live QR Code Scanner Configuration
-    let html5QrcodeScanner;
-    function startQRScanner() {
+    // 3. Live QR Code Scanner + Image File QR Scanner (Fixed)
+    let html5QrcodeScanner = null;
+    let isScanning = false;
+
+    function displayQRResult(decodedText) {
         const resultBox = document.getElementById('qrResultBox');
-        resultBox.style.display = "none";
+        resultBox.style.display = "block";
+        const isUrl = /^https?:\/\//i.test(decodedText);
+        const safeText = decodedText.replace(/</g, "&lt;").replace(/>/g, "&gt;");
         
-        html5QrcodeScanner = new Html5Qrcode("reader");
-        html5QrcodeScanner.start(
-            { facingMode: "environment" }, 
-            { fps: 15, qrbox: { width: 220, height: 220 } },
-            (decodedText, decodedResult) => {
-                resultBox.style.display = "block";
-                resultBox.innerHTML = `Data Tracked: <br><a href="${decodedText}" target="_blank" class="text-decoration-none fw-bold" style="color: #698ea2;">${decodedText}</a>`;
-                html5QrcodeScanner.stop();
-            },
-            (errorMessage) => {}
-        ).catch(err => { alert("Device camera deployment failure or permission denied."); });
+        resultBox.innerHTML = `
+            <div class="mb-2">✅ <strong>Data Tracked:</strong></div>
+            <div class="p-2 bg-white rounded mb-2" style="color: #152935;">
+                ${isUrl ? `<a href="${safeText}" target="_blank" class="text-decoration-none fw-bold" style="color: #152935;">${safeText}</a>` : safeText}
+            </div>
+            <div class="d-flex justify-content-center gap-2">
+                <button onclick="copyQRText('${decodedText.replace(/'/g, "\\'")}')" class="btn btn-sm btn-primary">📋 Copy</button>
+                ${isUrl ? `<a href="${safeText}" target="_blank" class="btn btn-sm btn-success">🔗 Open Link</a>` : ''}
+            </div>
+        `;
+    }
+
+    function copyQRText(text) {
+        navigator.clipboard.writeText(text).then(() => {
+            alert("Copied to clipboard!");
+        });
+    }
+
+    async function startQRScanner() {
+        const resultBox = document.getElementById('qrResultBox');
+        const startBtn = document.getElementById('startScanBtn');
+        const stopBtn = document.getElementById('stopScanBtn');
+        resultBox.style.display = "none";
+
+        if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            resultBox.style.display = "block";
+            resultBox.innerHTML = `⚠️ <strong>Camera Blocked by Browser:</strong> Live camera requires an <strong>HTTPS</strong> link (like Netlify). You are currently viewing a local file (<code>${window.location.protocol}</code>).<br><span class="text-muted">Please upload this HTML to Netlify for live camera, or use the <strong>Gallery Image QR Scanner</strong> below!</span>`;
+            return;
+        }
+
+        try {
+            if (html5QrcodeScanner && isScanning) {
+                await stopQRScanner();
+            }
+            html5QrcodeScanner = new Html5Qrcode("reader");
+            
+            const config = { fps: 15, qrbox: { width: 220, height: 220 } };
+            const onSuccess = (decodedText) => {
+                displayQRResult(decodedText);
+                stopQRScanner();
+            };
+
+            try {
+                await html5QrcodeScanner.start({ facingMode: "environment" }, config, onSuccess, () => {});
+            } catch (backCamErr) {
+                // Fallback to any available camera (e.g. front camera or laptop webcam)
+                const cameras = await Html5Qrcode.getCameras();
+                if (cameras && cameras.length > 0) {
+                    await html5QrcodeScanner.start(cameras[0].id, config, onSuccess, () => {});
+                } else {
+                    throw backCamErr;
+                }
+            }
+
+            isScanning = true;
+            startBtn.style.display = "none";
+            stopBtn.style.display = "block";
+        } catch (err) {
+            resultBox.style.display = "block";
+            resultBox.innerHTML = `❌ <strong>Camera Error:</strong> ${err.message || err}<br><span class="text-muted">Allow camera permission in Chrome settings or use the Gallery Image Scanner below.</span>`;
+        }
+    }
+
+    async function stopQRScanner() {
+        const startBtn = document.getElementById('startScanBtn');
+        const stopBtn = document.getElementById('stopScanBtn');
+        if (html5QrcodeScanner && isScanning) {
+            try {
+                await html5QrcodeScanner.stop();
+                html5QrcodeScanner.clear();
+            } catch (e) {}
+            isScanning = false;
+        }
+        if (startBtn) startBtn.style.display = "block";
+        if (stopBtn) stopBtn.style.display = "none";
+    }
+
+    async function scanQRFromFile(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+        const resultBox = document.getElementById('qrResultBox');
+        resultBox.style.display = "block";
+        resultBox.innerText = "⏳ Scanning QR from image...";
+
+        try {
+            await stopQRScanner();
+            const fileScanner = new Html5Qrcode("qr-file-reader");
+            const decodedText = await fileScanner.scanFile(file, true);
+            displayQRResult(decodedText);
+            fileScanner.clear();
+        } catch (err) {
+            resultBox.innerHTML = "❌ No valid QR code found in this image. Please try a clearer photo.";
+        }
     }
 
     // 4. Password Generator Logic
@@ -1272,4 +1393,4 @@
     }
 </script>
 </body>
-</html>
+    </html>
